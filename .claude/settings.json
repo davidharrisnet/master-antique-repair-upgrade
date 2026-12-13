@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": ["Read(**)", "Edit(analysis/**)", "Edit(modernized/**)", "Edit(docs/**)"],
+    "deny": [
+      "Edit(/legacy/**)",
+      "Edit(//c/Users/Bilbo/Documents/dev/master-antique-repair/**)"
+    ]
+  }
+}

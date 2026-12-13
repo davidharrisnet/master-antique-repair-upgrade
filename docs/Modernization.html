@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agent-Driven Migration of an ASP.NET Web Forms Application to ASP.NET Core MVC Using the Claude Code Code-Modernization Plugin: An Empirical Case Study</title>
+<style>
+  body { font-family: "Times New Roman", serif; font-size: 12pt; line-height: 1.4; }
+  h1 { font-size: 16pt; text-align: center; }
+  h2 { font-size: 13pt; margin-top: 18pt; }
+  h3 { font-size: 12pt; font-style: italic; }
+  p.meta { text-align: center; font-size: 10pt; }
+  p.abstract { margin-left: 1.5em; margin-right: 1.5em; font-size: 11pt; }
+  table { border-collapse: collapse; margin: 8pt 0; font-size: 10pt; }
+  th, td { border: 1px solid #000; padding: 3pt 5pt; vertical-align: top; text-align: left; }
+  caption { font-size: 10pt; font-style: italic; text-align: left; padding-bottom: 3pt; }
+  code { font-family: "Courier New", monospace; font-size: 10pt; }
+  .gap { color: #800000; }
+</style>
+</head>
+<body>
+
+<h1>Agent-Driven Migration of an ASP.NET Web Forms Application to ASP.NET Core MVC Using the Claude Code Code-Modernization Plugin: An Empirical Case Study</h1>
+<p class="meta">Working draft, version 0.1, 12 December 2026. This draft is updated as the study proceeds. Sections marked as pending contain no results, and no figure in this document is estimated. Every number is a measurement, and its method of measurement is stated.</p>
+
+<h2>Abstract</h2>
+<p class="abstract">We report a single-case empirical study of migrating a small ASP.NET Web Forms application (.NET Framework 4.7.2, Entity Framework 6, ASP.NET Identity 2) to ASP.NET Core MVC on .NET 10. The migration is driven by Anthropic's code-modernization plugin (version 1.2.0) for Claude Code. The study asks whether the plugin's workflow can produce a migrated application whose observable behaviour matches the original. It also asks how strong the plugin's own evidence of equivalence is when checked against an independently constructed test suite that runs unchanged against both applications. The security architecture is deliberately held constant, because security changes are deferred to a later phase. We further ask where the migrated application falls short, and we treat that as a primary outcome rather than a residual. <span class="gap">[Results pending. This abstract will report measured outcomes only once they exist.]</span></p>
+
+<h2>1. Introduction and research questions</h2>
+<p>Automated and agent-assisted migration tools increasingly claim to demonstrate behavioural equivalence between a legacy system and its replacement. Such claims are only as strong as the oracle behind them. If the same agent writes the migrated code and the tests that judge it, the tests may encode the agent's own misunderstanding, and agreement between the two shows little. This study therefore separates three things: (a) what the plugin reports, (b) what an independently constructed characterization suite observes when run against both systems, and (c) what a deliberate search for deficiencies finds.</p>
+<p>Research questions:</p>
+<ol>
+  <li><b>RQ1 (Fidelity).</b> To what extent does the migrated application reproduce the observable behaviour of the legacy application? Observable behaviour means HTTP responses, rendered content, persisted state and audit records, measured on identical inputs and identical seeded data.</li>
+  <li><b>RQ2 (Evidence quality).</b> How strong is the plugin's evidence of equivalence? Measures are test counts, fresh-input comparisons, canary and mutation results, and traceability of rules to executed tests. Where does that evidence disagree with the independent suite?</li>
+  <li><b>RQ3 (Security parity).</b> Is the security architecture preserved, as the constraint requires? The checks are password-hash format and verification of accounts created by the legacy system, lockout, throttling, role gating, redirect handling and the password-reset flow.</li>
+  <li><b>RQ4 (Shortfalls).</b> Where does the migrated application fall short of the legacy one, and which of those shortfalls did the plugin's own process fail to detect?</li>
+  <li><b>RQ5 (Process).</b> What human decisions, manual interventions and environment-specific workarounds did the process require?</li>
+</ol>
+
+<h2>2. System under study</h2>
+<p>The legacy application, "Master Antique Repair", is a repair-shop ticket tracker with three roles. Customers submit repair requests. Employees take and complete them. Managers administer accounts and view search, audit-log and metrics pages. It was built as a learning exercise, not as a production system. Its scale and realism are therefore limited, and this is the main threat to external validity (Section 7).</p>
+<p>The reference version is commit <code>db40440</code> of the legacy repository. It was exported with <code>git archive</code> into the study workspace (<code>legacy/antique-repair</code>), so that uncommitted changes in the developer's working tree cannot enter the study. The export contains 239 files.</p>
+<table>
+<caption>Table 1. Size of the legacy system at commit db40440. Measured with find and wc -l, physical lines including blanks and comments. scc and cloc were not available on the machine.</caption>
+<tr><th>Artifact</th><th>Files</th><th>Physical lines</th></tr>
+<tr><td>C# (.cs), all projects, including EF migrations and the scratch console project</td><td>79</td><td>4,932</td></tr>
+<tr><td>C# excluding EF migration code, *.Designer.cs and the scratch project</td><td>&ndash;</td><td>4,130</td></tr>
+<tr><td>EF6 migration C# (10 migrations plus configuration)</td><td>&ndash;</td><td>743</td></tr>
+<tr><td>Web Forms pages (.aspx), including 3 unmodified template pages</td><td>12</td><td>1,236</td></tr>
+<tr><td>Master pages (.master)</td><td>2</td><td>110</td></tr>
+<tr><td>User controls (.ascx)</td><td>1</td><td>4</td></tr>
+<tr><td>Configuration files (.config)</td><td>10</td><td>264</td></tr>
+<tr><td>Global.asax</td><td>1</td><td>41</td></tr>
+<tr><td>PowerShell setup and seed scripts (.ps1)</td><td>4</td><td>438</td></tr>
+</table>
+<p>The solution has four projects: the website (a "Website" project with no .csproj), a class library holding the domain model and the single EF6 DbContext, a scratch console project, and a seed console project. The seed project produces a deterministic regression dataset: 1 manager, 3 employees, 8 customers and 24 tickets. The legacy documentation records its expected counts as 77 audit-log rows, 26 comments and 8/8/8 tickets in the Submitted/In-progress/Completed states. <span class="gap">[These counts are taken from the legacy README and have not yet been re-measured in this study. Re-measurement is pending (Section 5).]</span></p>
+<p>Three pages use ASP.NET AJAX UpdatePanels (ManagerView 4, TicketDetailView 8, AuditLogView 2). Two pages use Bootstrap modal dialogs to collect form input. The metrics page embeds its chart data as a JavaScript object rendered by Chart.js, loaded from a public CDN. These are counts of occurrences in the markup, not of distinct behaviours.</p>
+
+<h2>3. Method</h2>
+<h3>3.1 Tool and workflow</h3>
+<p>The plugin under evaluation is code-modernization version 1.2.0 (claude-plugins-official marketplace), run in Claude Code 2.1.346 with the model claude-opus-5-5. The plugin prescribes this sequence: an intent interview (<code>modernize</code>), <code>preflight</code>, <code>assess</code>, <code>map</code>, <code>extract-rules</code>, a human review of rules (<code>review</code>), a phased plan approved by a person (<code>brief</code>), a build command, an independent re-check (<code>verify</code>) and an optional security scan (<code>harden</code>). By the plugin's own description, verdicts are computed by a script from parsed test-result files, not by the model.</p>
+<p>The plugin offers three build commands: <code>uplift</code> (same technology, newer version), <code>transform</code> (module-by-module rewrite) and <code>reimagine</code> (rebuild on a new architecture). The plugin's own documentation states that a move from ASP.NET Web Forms to modern .NET is "a rewrite: stop and recommend transform", because Web Forms has no equivalent on modern .NET. We therefore use <code>transform</code>, although the user's initial request was framed as an "uplift". Readers should note that this makes the study a rewrite, not a version upgrade. Equivalence is consequently harder to establish, and less of the original code survives.</p>
+
+<h3>3.2 Constraints imposed on the migration</h3>
+<ul>
+  <li><b>Security architecture held constant.</b> The migrated application must keep these legacy mechanisms: ASP.NET Identity 2 (V2-format PBKDF2) password hashes, read and written by ASP.NET Core Identity in its IdentityV2 compatibility mode with no rehashing; the same password-composition rule and message; the same lockout thresholds; the in-process per-IP throttle (20 attempts per 15 minutes per scope); cookie authentication with the same claims and role guards; local-only ReturnUrl handling; and a password-reset link displayed on the page, because the application has no mail transport. Where the target framework forces a different mechanism, the substitution is recorded as a deviation. Two known cases are anti-forgery tokens replacing ViewStateUserKey-based protection, and the internal format of reset tokens. Security improvements recommended by any agent are recorded for a later phase and not applied.</li>
+  <li><b>Legacy is read-only.</b> No defect in the legacy application is fixed. Defects found are reported as findings, and a person decides whether the migrated application reproduces or corrects each one.</li>
+  <li><b>Human gates.</b> A person decides at the plugin's gates: the preflight answers, the rule review, approval of the brief, approval of characterization tests before each module is built, and acceptance of any observed difference.</li>
+</ul>
+
+<h3>3.3 Independent characterization suite</h3>
+<p>Alongside the tests the plugin generates, the study builds one characterization suite that is executed unchanged against both applications. The suite has three levels:</p>
+<ol>
+  <li><b>HTTP scenarios.</b> Written once against a driver interface with two thin implementations. The legacy driver handles ViewState, event validation and full postbacks. The MVC driver handles anti-forgery tokens and form posts. Assertions cover status codes and redirects, exact user-visible messages, listed data, role gating, and differences in database state before and after each scenario, with timestamps and generated identifiers masked.</li>
+  <li><b>Browser scenarios.</b> Playwright for .NET, driving the locally installed Chrome. Selectors use roles, labels and visible text, so that one test file applies to both user interfaces.</li>
+  <li><b>Security scenarios.</b> A role-by-page access matrix; lockout and unlock timing; the throttle boundary; refusal of soft-deleted accounts; open-redirect attempts; password-reset single use and tampering; password-rule messages; cross-site POSTs without a token. Accounts created by the legacy application log in to the migrated application, and their stored hashes are checked to be unchanged.</li>
+</ol>
+<p>The suite must pass against the legacy application before any migrated code exists. Only then does it encode the legacy behaviour rather than the expected behaviour of the new code. Each test is tagged with the module it covers and the business-rule identifiers it exercises, so that the plugin's verification script can trace rules to executed tests.</p>
+<p>Both applications run on the same machine. Each is seeded by its own seed program with the same deterministic dataset. By the owner's decision, the legacy application under test is the owner's own running instance (Visual Studio 2017, IIS Express, <code>http://localhost:57962</code>, its committed configuration and its own LocalDB database). That database is reset and reseeded before each test run, and the instance is not used for other purposes while tests run. This removes the configuration deviation that a reconfigured scratch copy would have introduced. The cost is that the tested binaries are whatever the owner's Visual Studio last built from the working tree, not a build made by the study from commit <code>db40440</code>. That residual risk is checked by comparing the working tree's tracked source with the reference commit before each run.</p>
+
+<h3>3.4 Search for shortfalls</h3>
+<p>Treating "all tests pass" as success would confound the quality of the tests with the quality of the migration. Shortfalls are therefore sought by nine independent means, and recorded in a shortfall register with severity and resolution:</p>
+<ol>
+  <li>an inventory of observable legacy behaviours, produced by an agent that has not seen the migrated code, cross-checked against the new application and the tests;</li>
+  <li>traceability of every extracted business rule to a test that executed and passed;</li>
+  <li>every old-versus-new output difference, including differences a person accepted;</li>
+  <li>mutation testing of the migrated application (Stryker.NET), with every surviving mutant explained;</li>
+  <li>an adversarial side-by-side review of both codebases per module;</li>
+  <li>non-functional measurements on identical data and hardware: page response time, start-up time, page weight and behaviour under concurrent requests;</li>
+  <li>side-by-side screenshots of every page state, reviewed by a person;</li>
+  <li>differences in security behaviour;</li>
+  <li>defects found in the legacy application while characterizing it.</li>
+</ol>
+
+<h2>4. Execution log and observations to date</h2>
+<p>Observations are recorded in the order they occurred. They concern the set-up of the study and precede any use of the plugin's build commands.</p>
+<ol>
+  <li><b>2026-12-12. Prior, non-plugin attempt (confound).</b> Before this study, the same model, in the same working session, had ported the legacy data layer to .NET 10 and EF Core without the plugin. That port passed 12 tests, and its regression seed reproduced the legacy baseline counts. It is excluded from this study and is not reused. However, the agent running the study therefore has prior exposure to the legacy code and to one candidate design. This weakens any claim that the plugin's analysis steps discovered the system's behaviour independently. See Section 7.</li>
+  <li><b>2026-12-12. Plugin route.</b> The plugin's documentation excludes Web Forms from <code>uplift</code>. This is taken from the plugin's own text; whether the plugin actually refuses an uplift attempt was not tested.</li>
+  <li><b>2026-12-12. Legacy not buildable in place from a fresh clone.</b> The working copy contained no restored NuGet packages, and the website's <code>Bin/roslyn</code> directory contained only <code>.refresh</code> stub files with no compiler binaries. <code>nuget.exe</code> was not installed, and the only available MSBuild (Visual Studio 2017, 15.x) cannot restore packages.config projects. Building the legacy application therefore needs a manual package restore and a manual copy of the Roslyn compiler into the website's bin directory. The legacy README documents this as a known problem of fresh restores. The project owner stated that the legacy application can be run. The owner subsequently ran it under Visual Studio 2017, whose automatic package restore supplies the missing packages. The application then responded at <code>http://localhost:57962</code> (item 6). The study does not build the legacy application inside the reference export, because the plugin's verification checks that the reference copy is untouched by comparing file modification times.</li>
+  <li><b>2026-12-12. Database isolation.</b> The legacy connection string combines a fixed LocalDB catalogue name with an attached .mdf file. A second copy of the application with the same catalogue name would conflict with the developer's database. A scratch copy with a separate catalogue was planned for this reason. It was superseded by the owner's decision to test the running instance (Section 3.3), so no configuration change is made.</li>
+  <li><b>2026-12-12. Tooling constraints.</b> The .NET 10 SDK (10.0.404) is installed per user and is not on PATH. The only IDE, Visual Studio 2017, cannot open .NET 10 projects, so the migrated application is built and run from the command line. PowerShell 7 is absent, so Playwright's browser download script cannot run; the installed Chrome is used instead. Python 3.14.3 is available only through the <code>py</code> launcher. The plugin's own size tools (scc, cloc) are absent, so size figures come from find and wc.</li>
+  <li><b>2026-12-12. Legacy instance reachable; first behavioural observation.</b> Three anonymous read-only GET requests were sent to the owner's running instance:
+    <ul>
+      <li><code>/Default</code> returned 200 (4,253 bytes, 0.012 s).</li>
+      <li><code>/Account/Login</code> returned 200 (5,232 bytes, 0.58 s; this was the first request to that page).</li>
+      <li><code>/CustomerView</code> returned 302 to <code>/Account/Login</code>.</li>
+    </ul>
+    The redirect carries <b>no ReturnUrl parameter</b>, so after logging in a user is not returned to the protected page they requested. The migrated application must reproduce this, whether or not it is intended. Frameworks commonly add ReturnUrl by default, so it is a plausible source of an unintended difference. Single-request timings are anecdotal and are not used as performance results.</li>
+</ol>
+
+<h2>5. Results</h2>
+<p class="gap">[Pending. Each subsection will report measurements with their method and raw counts. No result is reported before it is measured.]</p>
+<h3>5.1 Assessment and dependency map</h3><p class="gap">[Pending: plugin assess and map.]</p>
+<h3>5.2 Business rules</h3><p class="gap">[Pending: rule counts by priority, rules confirmed and corrected in human review.]</p>
+<h3>5.3 Characterization suite against the legacy application</h3><p class="gap">[Pending: number of tests, pass rate on legacy, tests that had to be revised and why, legacy defects found.]</p>
+<h3>5.4 Migration by module</h3><p class="gap">[Pending: per module, the tests generated, tests passing, canary outcome, comparison cases and differences.]</p>
+<h3>5.5 Independent verification</h3><p class="gap">[Pending: plugin verdict per module, fresh-input comparisons, and disagreement between the plugin's evidence and the independent suite.]</p>
+<h3>5.6 Security parity</h3><p class="gap">[Pending.]</p>
+<h3>5.7 Shortfalls</h3><p class="gap">[Pending: register of shortfalls by source, severity and resolution; mutation score; non-functional comparison.]</p>
+<h3>5.8 Effort</h3><p class="gap">[Pending: wall-clock time per step as observed. Token and cost figures will be reported only if measured by the operator.]</p>
+
+<h2>6. Discussion</h2>
+<p class="gap">[Pending results.]</p>
+
+<h2>7. Threats to validity</h2>
+<ul>
+  <li><b>External validity.</b> One small application of about 4,100 lines of hand-written C# (Table 1), built as a learning exercise, with one plugin version and one model. Results are not expected to transfer to large or long-lived systems, and the study makes no claim that they do.</li>
+  <li><b>Agent prior exposure.</b> The operating agent had examined and partially ported the legacy system before the study (Section 4, item 1). Analysis steps that "discover" behaviour may in part reproduce prior knowledge.</li>
+  <li><b>Oracle construction.</b> The independent suite is written by the same model that performs the migration, although before the migrated code exists and validated against the legacy application. Correlated blind spots between the suite and the migration are possible. Mutation testing and the independent inventory (Section 3.4) mitigate this only partly.</li>
+  <li><b>Coverage.</b> Behaviour not exercised by any test or comparison is unverified. Reported equivalence is bounded by the inputs used.</li>
+  <li><b>Build provenance.</b> The legacy instance under test is built by the owner's Visual Studio from the working tree, not by the study from the pinned commit. Equality of the tracked source with commit db40440 is checked before each run, but not equality of the binaries.</li>
+  <li><b>Shared instance.</b> The legacy instance is the owner's development instance, and its database is reset by the tests. Interference from concurrent manual use would invalidate a run. Runs are reported with their timestamps.</li>
+  <li><b>Human judgement.</b> Rule review, acceptance of differences and visual review depend on one person's judgement. Accepted differences are listed individually so that readers can re-judge them.</li>
+  <li><b>Non-determinism.</b> Agent outputs vary between runs. The plugin's own documentation reports different finding counts on repeated runs of the same step. Single-run counts here are not repeatable measurements.</li>
+</ul>
+
+<h2>8. Reproducibility</h2>
+<table>
+<caption>Table 2. Versions and environment.</caption>
+<tr><th>Item</th><th>Value</th></tr>
+<tr><td>Legacy reference</td><td>master-antique-repair, commit db40440</td></tr>
+<tr><td>Plugin</td><td>code-modernization 1.2.0 (claude-plugins-official)</td></tr>
+<tr><td>Agent</td><td>Claude Code 2.1.346, model claude-opus-5-5</td></tr>
+<tr><td>Target SDK</td><td>.NET SDK 10.0.404</td></tr>
+<tr><td>Legacy build tools</td><td>MSBuild 15 (Visual Studio 2017 Community), IIS Express, SQL Server LocalDB (MSSQLLocalDB)</td></tr>
+<tr><td>Other</td><td>Python 3.14.3 (py launcher); Google Chrome (Playwright channel); LibreOffice (document conversion)</td></tr>
+<tr><td>Operating system</td><td>Windows 10 Home 10.0.19045</td></tr>
+</table>
+<p>The workspace keeps all plugin artifacts under <code>analysis/antique-repair/</code> and all generated code under <code>modernized/antique-repair/</code>.</p>
+
+<h2>Appendix A. Decision log</h2>
+<table>
+<tr><th>Date</th><th>Decision</th><th>Decided by</th><th>Rationale</th></tr>
+<tr><td>2026-12-12</td><td>Use the plugin's <code>transform</code> rather than <code>uplift</code></td><td>Agent, from the plugin documentation; accepted by the owner</td><td>Web Forms has no modern .NET equivalent</td></tr>
+<tr><td>2026-12-12</td><td>Start from scratch; do not reuse the earlier non-plugin data-layer port</td><td>Owner</td><td>Isolate the plugin's contribution</td></tr>
+<tr><td>2026-12-12</td><td>Characterization at HTTP and browser level, run against both applications</td><td>Owner</td><td>Strongest feasible black-box equivalence evidence</td></tr>
+<tr><td>2026-12-12</td><td>Security architecture unchanged</td><td>Owner</td><td>Security re-architecture is deferred to a later .NET-to-Java phase</td></tr>
+<tr><td>2026-12-12</td><td>Migrated application run from the command line, not Visual Studio 2017</td><td>Owner</td><td>Visual Studio 2017 cannot open .NET 10 projects</td></tr>
+<tr><td>2026-12-12</td><td>Legacy reference exported from commit db40440 into the workspace</td><td>Agent</td><td>Pin the oracle; exclude uncommitted work</td></tr>
+<tr><td>2026-12-12</td><td>Characterization tests run against the owner's running legacy instance (localhost:57962), with its database reset and reseeded per run</td><td>Owner</td><td>Test the committed configuration; a scratch copy was rejected</td></tr>
+<tr><td>2026-12-12</td><td>Paper kept as Word 97 .doc, generated from an HTML source with LibreOffice</td><td>Owner</td><td>Requested format</td></tr>
+</table>
+
+</body>
+</html>

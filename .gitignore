@@ -1,0 +1,7 @@
+.work/
+bin/
+obj/
+TestResults/
+*.trx.tmp
+SECRETS.local.md
+legacy/
